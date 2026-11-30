@@ -28,12 +28,14 @@ type IntentHeader struct {
 }
 
 type ScanHeader struct {
-	ScanULID          string `json:"scan_ulid"`
-	ScanRunULID       string `json:"scan_run_ulid"`
-	DockerImage       string `json:"docker_image"`
-	LauncherImage     string `json:"launcher_image"`
-	TimeoutSeconds    int    `json:"timeout_seconds"`
-	SpaceliftAPIToken string `json:"spacelift_api_token"`
+	ScanULID          string   `json:"scan_ulid"`
+	ScanRunULID       string   `json:"scan_run_ulid"`
+	DockerImage       string   `json:"docker_image"`
+	LauncherImage     string   `json:"launcher_image"`
+	TimeoutSeconds    int      `json:"timeout_seconds"`
+	SpaceliftAPIToken string   `json:"spacelift_api_token"`
+	SpaceSlug         string   `json:"space_slug,omitempty"`
+	ScanLabels        []string `json:"scan_labels,omitempty"`
 }
 
 const ScanDefaultTimeout = 4 * 60 * 60 * time.Second // We reap after 4 hours.
