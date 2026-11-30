@@ -9,14 +9,15 @@ import "time"
 // the header.
 
 type RunHeader struct {
-	ID                string   `json:"id"`
-	RunULID           string   `json:"run_ulid"`
-	DockerImage       string   `json:"docker_image"`
-	LauncherImage     string   `json:"launcher_image"`
-	SpaceliftAPIToken string   `json:"spacelift_api_token"`
-	SpaceSlug         string   `json:"space_slug,omitempty"`
-	StackSlug         string   `json:"stack_slug,omitempty"`
-	StackLabels       []string `json:"stack_labels,omitempty"`
+	ID                    string   `json:"id"`
+	RunULID               string   `json:"run_ulid"`
+	DockerImage           string   `json:"docker_image"`
+	LauncherImage         string   `json:"launcher_image"`
+	SpaceliftAPIToken     string   `json:"spacelift_api_token"`
+	SpaceSlug             string   `json:"space_slug,omitempty"`
+	StackSlug             string   `json:"stack_slug,omitempty"`
+	StackLabels           []string `json:"stack_labels,omitempty"`
+	EncryptedWorkspaceKey []byte   `json:"encrypted_workspace_key,omitempty"`
 }
 
 type IntentHeader struct {
