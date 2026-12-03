@@ -43,6 +43,11 @@ var ErrWorkerBusy = errors.New("worker holds a workload")
 // ErrRetireUnsupported is returned when the backend answers a retire with 404.
 var ErrRetireUnsupported = errors.New("backend does not support retiring workers")
 
+// ErrUnauthorized is returned for a 401 on a retire or a gone, which the
+// backend sends when the pool is deleted or no pool certificate matches the
+// signing key.
+var ErrUnauthorized = errors.New("backend rejected the worker token")
+
 // Options configures a Client for a single worker pool.
 type Options struct {
 	CommsURL string
@@ -233,6 +238,8 @@ func (c *Client) RetireWorker(workerULID string) error {
 		return ErrWorkerBusy
 	case http.StatusNotFound:
 		return ErrRetireUnsupported
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
 	}
 	return &statusError{op: "worker_retire", status: status, body: string(body)}
 }
@@ -316,10 +323,13 @@ func (c *Client) notifyGone(workerULID string) error {
 		return err
 	}
 
-	if status != http.StatusNoContent {
-		return &statusError{op: "worker_gone", status: status, body: string(body)}
+	switch status {
+	case http.StatusNoContent:
+		return nil
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
 	}
-	return nil
+	return &statusError{op: "worker_gone", status: status, body: string(body)}
 }
 
 // postSigned sends an empty signed POST under the shutdown timeout. The body is

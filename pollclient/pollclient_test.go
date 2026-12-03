@@ -550,6 +550,7 @@ func TestRetireWorkerMapsStatusesAndLeavesLoopAlone(t *testing.T) {
 		{name: "idle worker is reaped", status: http.StatusNoContent, want: nil},
 		{name: "busy worker is kept", status: http.StatusConflict, want: ErrWorkerBusy},
 		{name: "old backend", status: http.StatusNotFound, want: ErrRetireUnsupported},
+		{name: "rejected token", status: http.StatusUnauthorized, want: ErrUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			goneCalls := make(chan struct{}, 1)
@@ -603,6 +604,19 @@ func TestRetireWorkerUnexpectedStatusIsAnError(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, status.status)
 	require.Equal(t, "boom", status.body)
 	require.False(t, isClientError(err), "a 5xx must stay retryable")
+}
+
+func TestStopWorkerReportsARejectedToken(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /worker/gone", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := newClient(t, server.URL, &recordingHandler{}, nil)
+
+	require.ErrorIs(t, client.StopWorker(testWorkerULID), ErrUnauthorized)
 }
 
 func TestStopWorkerAlwaysNotifiesGone(t *testing.T) {
