@@ -413,6 +413,59 @@ func TestSetAvailableInterruptsHeldPoll(t *testing.T) {
 	require.False(t, *available, "the re-poll must carry the new availability")
 }
 
+func TestSetAvailableWithUnchangedValueInterruptsHeldPoll(t *testing.T) {
+	firstPollStarted := make(chan struct{}, 1)
+	rePolled := make(chan *bool, 1)
+	release := make(chan struct{})
+	var pollCount int
+	var mu sync.Mutex
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /worker/poll", func(w http.ResponseWriter, r *http.Request) {
+		var request pollcomms.PollRequest
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+
+		mu.Lock()
+		pollCount++
+		count := pollCount
+		mu.Unlock()
+
+		if count == 1 {
+			select {
+			case firstPollStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		select {
+		case rePolled <- request.Available:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	defer close(release)
+
+	client := newClient(t, server.URL, &recordingHandler{}, nil)
+
+	request := testRequest()
+	request.Available = new(true)
+	require.NoError(t, client.StartWorker(testWorkerULID, request))
+	waitFor(t, firstPollStarted, "held poll")
+
+	start := time.Now()
+	client.SetAvailable(testWorkerULID, true)
+	available := waitFor(t, rePolled, "immediate re-poll after interrupt")
+	require.Less(t, time.Since(start), 3*time.Second, "re-poll should not wait out the held poll")
+	require.NotNil(t, available)
+	require.True(t, *available)
+}
+
 func TestNewValidation(t *testing.T) {
 	_, private := keyPair(t)
 	handler := &recordingHandler{}

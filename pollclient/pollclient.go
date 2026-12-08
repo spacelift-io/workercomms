@@ -178,9 +178,11 @@ func (c *Client) StartWorker(workerULID string, request pollcomms.PollRequest) e
 	return nil
 }
 
-// SetAvailable sets whether workerULID can take work. A change interrupts the
-// in-flight poll so the next poll reports it at once; the same value sends
-// nothing. Safe to call from inside HandlePayload.
+// SetAvailable sets whether workerULID can take work, and interrupts the
+// in-flight poll so the next poll reports it at once. An unchanged value
+// interrupts too. The backend ignores the availability of a worker with a
+// workload, so a value sent during a workload has to be sent again after it.
+// Safe to call from inside HandlePayload.
 func (c *Client) SetAvailable(workerULID string, available bool) {
 	c.mu.Lock()
 	p, ok := c.workers[workerULID]
@@ -190,12 +192,11 @@ func (c *Client) SetAvailable(workerULID string, available bool) {
 	}
 
 	p.mu.Lock()
-	changed := p.request.Available == nil || *p.request.Available != available
 	p.request.Available = &available
 	cancel := p.pollCancel
 	p.mu.Unlock()
 
-	if changed && cancel != nil {
+	if cancel != nil {
 		cancel()
 	}
 }
