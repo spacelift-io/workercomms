@@ -6,6 +6,12 @@ import "time"
 // polls end in a server 204, not a proxy-induced 504 + client backoff.
 const MaxPollHold = 55 * time.Second
 
+// WorkerDisconnectGrace is the time without a poll after which a worker is
+// removed from Spacelift and its run is failed. It is five poll cycles, each
+// of one full hold and 5 seconds. A gone that fails is sent again for this long
+// at most, since after that the worker is removed without it.
+const WorkerDisconnectGrace = 5 * (MaxPollHold + 5*time.Second)
+
 // PollRequest is the body a worker sends with every poll.
 type PollRequest struct {
 	PublicKey      string         `json:"public_key"`
