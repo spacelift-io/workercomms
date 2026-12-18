@@ -15,6 +15,7 @@ type RunHeader struct {
 	LauncherImage         string   `json:"launcher_image"`
 	SpaceliftAPIToken     string   `json:"spacelift_api_token"`
 	SpaceSlug             string   `json:"space_slug,omitempty"`
+	SpaceLabels           []string `json:"space_labels,omitempty"`
 	StackSlug             string   `json:"stack_slug,omitempty"`
 	StackLabels           []string `json:"stack_labels,omitempty"`
 	EncryptedWorkspaceKey []byte   `json:"encrypted_workspace_key,omitempty"`
@@ -36,6 +37,7 @@ type ScanHeader struct {
 	TimeoutSeconds    int      `json:"timeout_seconds"`
 	SpaceliftAPIToken string   `json:"spacelift_api_token"`
 	SpaceSlug         string   `json:"space_slug,omitempty"`
+	SpaceLabels       []string `json:"space_labels,omitempty"`
 	ScanLabels        []string `json:"scan_labels,omitempty"`
 }
 
