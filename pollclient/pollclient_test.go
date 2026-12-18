@@ -539,6 +539,94 @@ func TestSetAvailableFromDispatchReachesNextPoll(t *testing.T) {
 	require.False(t, *available, "a change made during dispatch must reach the next poll")
 }
 
+func TestBlockedDispatchSendsLivenessPolls(t *testing.T) {
+	public, _ := keyPair(t)
+
+	var (
+		orderMu sync.Mutex
+		order   []string
+	)
+	record := func(event string) {
+		orderMu.Lock()
+		order = append(order, event)
+		orderMu.Unlock()
+	}
+
+	message := pollcomms.PollResponse{ULID: "01MSG", Payload: []byte(`{"type":"job_assigned"}`)}
+	livenessPolls := make(chan *bool, 4)
+	pollAfterAck := make(chan struct{}, 1)
+	release := make(chan struct{})
+
+	var pollCount int
+	var pollMu sync.Mutex
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /worker/poll", func(w http.ResponseWriter, r *http.Request) {
+		verifyBearer(t, r, public)
+		var request pollcomms.PollRequest
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+
+		if r.URL.Query().Get("wait_seconds") == "0" {
+			record("liveness poll")
+			select {
+			case livenessPolls <- request.Available:
+			default:
+			}
+			// Until the ack, every poll is served the message being handled.
+			assert.NoError(t, json.NewEncoder(w).Encode(message))
+			return
+		}
+
+		pollMu.Lock()
+		pollCount++
+		first := pollCount == 1
+		pollMu.Unlock()
+		if first {
+			assert.NoError(t, json.NewEncoder(w).Encode(message))
+			return
+		}
+		select {
+		case pollAfterAck <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /worker/ack/{messageULID}", func(w http.ResponseWriter, r *http.Request) {
+		verifyBearer(t, r, public)
+		assert.Equal(t, "01MSG", r.PathValue("messageULID"))
+		record("ack")
+		w.WriteHeader(http.StatusOK)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	var client *Client
+	handler := &recordingHandler{}
+	handler.onPayload = func(workerULID string, _ []byte) {
+		client.SetAvailable(workerULID, false)
+		<-release
+		record("handler returned")
+	}
+	client = newClient(t, server.URL, handler, nil)
+
+	require.NoError(t, client.StartWorker(testWorkerULID, testRequest()))
+
+	available := waitFor(t, livenessPolls, "first liveness poll")
+	require.NotNil(t, available)
+	require.False(t, *available, "a liveness poll must carry the current availability")
+	waitFor(t, livenessPolls, "second liveness poll")
+	close(release)
+	waitFor(t, pollAfterAck, "poll after ack")
+
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	require.Equal(t, []string{"liveness poll", "liveness poll", "handler returned", "ack"}, order)
+
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	require.Equal(t, [][]byte{message.Payload}, handler.payloads, "a liveness poll response must not be dispatched")
+}
+
 func TestRetireWorkerMapsStatusesAndLeavesLoopAlone(t *testing.T) {
 	public, _ := keyPair(t)
 
