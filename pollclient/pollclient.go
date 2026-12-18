@@ -53,7 +53,8 @@ type Options struct {
 	LongPoll time.Duration
 	// HTTPClient is optional; when nil the Client owns a tuned one.
 	HTTPClient *http.Client
-	// Logger is optional; poll failures log at the Error level.
+	// Logger is optional. Poll failures log at the Error level, and failures of
+	// the liveness polls sent while a handler runs log at the Warn level.
 	Logger messages.Logger
 }
 
@@ -69,6 +70,7 @@ type Client struct {
 	ownsClient bool
 
 	pollURL   string
+	noHoldURL string
 	ackURL    string
 	goneURL   string
 	retireURL string
@@ -128,6 +130,7 @@ func New(opts Options, handler messages.PayloadHandler) (*Client, error) {
 		client:     client,
 		ownsClient: ownsClient,
 		pollURL:    commsURL + pollcomms.URLPoll + "?wait_seconds=" + strconv.FormatInt(int64(longPoll/time.Second), 10),
+		noHoldURL:  commsURL + pollcomms.URLPoll + "?wait_seconds=0",
 		ackURL:     commsURL + pollcomms.URLAck,
 		goneURL:    commsURL + pollcomms.URLGone,
 		retireURL:  commsURL + pollcomms.URLRetire,
@@ -266,8 +269,8 @@ func (c *Client) signToken(workerULID string) (string, error) {
 	return token, errors.Wrap(err, "could not sign poll token")
 }
 
-func (c *Client) doPoll(ctx context.Context, token string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.pollURL, bytes.NewReader(body))
+func (c *Client) doPoll(ctx context.Context, pollURL, token string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pollURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, errors.Wrap(err, "could not build poll request")
 	}
@@ -423,7 +426,7 @@ func (p *poller) pollOnce(loopCtx context.Context) (idle bool, err error) {
 	reqCtx, cancelReq := context.WithTimeout(pollCtx, p.client.longPoll+pollDeadlineBuffer)
 	defer cancelReq()
 
-	resp, err := p.client.doPoll(reqCtx, token, body)
+	resp, err := p.client.doPoll(reqCtx, p.client.pollURL, token, body)
 	if err != nil {
 		// Interrupted by SetAvailable (loop still live): re-poll, not a failure.
 		if loopCtx.Err() == nil && pollCtx.Err() != nil {
@@ -451,9 +454,67 @@ func (p *poller) handlePollResponse(loopCtx context.Context, body io.Reader) err
 
 	// The response is in hand, so an interrupt now could only drop its connection.
 	p.setPollCancel(nil)
+
+	livenessCtx, stopLiveness := context.WithCancel(loopCtx)
+	go p.livenessLoop(livenessCtx)
+
 	p.client.handler.HandlePayload(p.workerULID, pollResp.Payload)
 
+	stopLiveness()
+
 	return p.client.ack(loopCtx, p.workerULID, pollResp.ULID)
+}
+
+// A handler can block for minutes, and a worker without a poll for
+// pollcomms.WorkerDisconnectGrace is removed with its run failed. One poll per
+// long-poll interval matches an idle worker. Only the main loop dispatches and
+// acks, so the response is dropped.
+func (p *poller) livenessLoop(ctx context.Context) {
+	ticker := time.NewTicker(p.client.longPoll)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if err := p.livenessPoll(ctx); err != nil && ctx.Err() == nil {
+			p.client.logger.Warn(fmt.Sprintf("Liveness poll for worker %s failed: %v", p.workerULID, err))
+		}
+	}
+}
+
+func (p *poller) livenessPoll(ctx context.Context) error {
+	token, err := p.client.signToken(p.workerULID)
+	if err != nil {
+		return err
+	}
+
+	p.mu.Lock()
+	request := p.request
+	p.mu.Unlock()
+
+	body, err := json.Marshal(request)
+	if err != nil {
+		return errors.Wrap(err, "could not marshal poll request")
+	}
+
+	// A zero hold leaves only the buffer of the pollOnce deadline.
+	reqCtx, cancelReq := context.WithTimeout(ctx, pollDeadlineBuffer)
+	defer cancelReq()
+
+	resp, err := p.client.doPoll(reqCtx, p.client.noHoldURL, token, body)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return unexpectedStatus("liveness poll", resp)
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	return errors.Wrap(err, "could not drain liveness poll response")
 }
 
 func (p *poller) setPollCancel(cancel context.CancelFunc) {
