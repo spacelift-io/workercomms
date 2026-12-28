@@ -18,6 +18,13 @@ type RunHeader struct {
 	StackSlug             string   `json:"stack_slug,omitempty"`
 	StackLabels           []string `json:"stack_labels,omitempty"`
 	EncryptedWorkspaceKey []byte   `json:"encrypted_workspace_key,omitempty"`
+	// RunStateVersion is the version of the preparing state that the job is for.
+	// The start report names it before the worker reports any version.
+	RunStateVersion int `json:"run_state_version,omitempty"`
+	// IsLauncherStartReportEnabled carries the billable time recording flag of the
+	// server, because launchers and the controller never evaluate flags. The report
+	// delays the job, so it runs only when the server records billable time.
+	IsLauncherStartReportEnabled bool `json:"is_launcher_start_report_enabled,omitempty"`
 }
 
 type IntentHeader struct {
