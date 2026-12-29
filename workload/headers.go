@@ -18,6 +18,9 @@ type RunHeader struct {
 	StackSlug             string   `json:"stack_slug,omitempty"`
 	StackLabels           []string `json:"stack_labels,omitempty"`
 	EncryptedWorkspaceKey []byte   `json:"encrypted_workspace_key,omitempty"`
+	// RunStateVersion is the version of the preparing state that the job is for.
+	// The start report names it before the worker reports any version.
+	RunStateVersion int `json:"run_state_version,omitempty"`
 }
 
 type IntentHeader struct {
